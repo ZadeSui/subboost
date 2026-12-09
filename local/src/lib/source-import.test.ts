@@ -1,5 +1,6 @@
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchSourceUserInfoHeadersDirect, importSourceUrlDirect } from "./source-import";
+import { fetchRuleContentDirect, fetchSourceUserInfoHeadersDirect, importSourceUrlDirect } from "./source-import";
 
 const mocks = vi.hoisted(() => ({
   getAllowUnsafeSubscriptionSources: vi.fn(),
@@ -96,6 +97,21 @@ describe("local source import transport", () => {
         : response("", { status: 302, headers: { location: "http://127.0.0.1/sub" } })
     );
     await expect(runTransport("https://example.com/sub")).resolves.toMatchObject({ ok: false, errorInfo: { category: "security" } });
+    expect(mocks.requestPinnedText).not.toHaveBeenCalled();
+  });
+
+  it("preserves rule bytes through the unpinned path when the local setting allows it", async () => {
+    const url = "https://local.subboost.test/rules.mrs";
+    const bytes = new Uint8Array(zstdCompressSync(Buffer.from("MRS\x01\x01")));
+    mocks.getAllowUnsafeSubscriptionSources.mockResolvedValueOnce(true);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(bytes));
+    await expect(fetchRuleContentDirect(url)).resolves.toEqual(bytes);
+    expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ redirect: "manual" }));
+  });
+
+  it("blocks an unsafe rule URL before connecting when the local setting is off", async () => {
+    await expect(fetchRuleContentDirect("http://127.0.0.1/rules.mrs")).resolves.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
     expect(mocks.requestPinnedText).not.toHaveBeenCalled();
   });
 
